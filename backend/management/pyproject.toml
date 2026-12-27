@@ -1,6 +1,6 @@
 [project]
 name = "cloudtrace-management"
-version = "2.0.0"
+version = "2.0.0-beta2"
 description = "Configuration, video and system management for CloudTrace"
 requires-python = ">=3.10,<3.13"
 dependencies = [

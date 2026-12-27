@@ -12,7 +12,7 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = (
-    "README.md", "readme/README.en.md", "LICENSE", "config/ros1.env", "config/ros2.env", ".node-version", ".npm-version", ".gitattributes",
+    "README.md", "readme/README.en.md", "CHANGELOG.md", "LICENSE", "config/ros1.env", "config/ros2.env", ".node-version", ".npm-version", ".gitattributes",
     "start.sh", "install.sh", "release.sh",
     "frontend/package.json", "frontend/package-lock.json", "frontend/index.html",
     "frontend/vite.config.js", "frontend/.eslintrc.cjs",
@@ -26,7 +26,8 @@ FILES = (
 TREES = (
     "frontend/src", "frontend/server", "frontend/public", "frontend/tests", "backend/management/app", "backend/management/tests",
     "backend/src", "backend/include", "backend/scripts", "backend/tests",
-    "scripts", "tools",
+    # Other checkouts may live below tools/ and are not part of CloudTrace.
+    "scripts", "tools/benchmarks", "tools/mapping", "tools/packaging", "tools/simulation", "tools/tests",
 )
 EXTENSIONS = {".py", ".sh", ".bash", ".js", ".mjs", ".cjs", ".ts", ".vue", ".css",
               ".html", ".json", ".cpp", ".hpp", ".h", ".svg", ".png", ".jpg", ".ico", ".md"}
@@ -39,7 +40,8 @@ def source_files(root):
             relative = path.relative_to(root)
             if any(part in SKIP or part.startswith(".") for part in relative.parts):
                 continue
-            if path.is_file() and (path.suffix in EXTENSIONS or path.name in {"LICENSE", "NOTICE"}):
+            model = relative.parts[:3] == ("frontend", "public", "models") and path.suffix == ".stl"
+            if path.is_file() and (model or path.suffix in EXTENSIONS or path.name in {"LICENSE", "NOTICE"}):
                 paths.add(relative)
     paths.update(path.relative_to(root) for path in (root / "backend/tests/interfaces/msg").glob("*.msg"))
     paths.update(path.relative_to(root) for path in (root / "frontend/public/flight-audio").glob("*.wav"))

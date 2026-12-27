@@ -6,3 +6,4 @@ config/*.env text eol=lf
 .npm-version text eol=lf
 backend/VERSION text eol=lf
 *.wav binary
+*.stl binary

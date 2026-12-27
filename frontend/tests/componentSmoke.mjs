@@ -20,6 +20,12 @@ assert.ok(entry, 'Missing component suite')
 const styles = output.filter(item => item.fileName.endsWith('.css'))
 const url = 'http://127.0.0.1/'
 const logo = await readFile(new URL('../public/cloudtrace.svg', import.meta.url))
+const models = new Map()
+for (const part of ['frame', 'guards', 'motor_fr', 'prop_fl', 'prop_fr']) {
+  const path = 'models/xi35/' + part + '.stl'
+  models.set(url + path, await readFile(new URL('../public/' + path, import.meta.url)))
+}
+const requestedModels = new Set()
 let browser
 try {
   browser = await chromium.launch({
@@ -48,6 +54,10 @@ try {
         body: logo
       })
     }
+    if (models.has(request)) {
+      requestedModels.add(request)
+      return route.fulfill({ contentType: 'model/stl', body: models.get(request) })
+    }
     const item = output.find(asset => url + asset.fileName === request)
     if (!item) {
       errors.push('Unexpected resource: ' + request)
@@ -64,6 +74,7 @@ try {
     return suite.run()
   }, '/' + entry.fileName)
   assert.deepEqual(errors, [])
+  assert.deepEqual(requestedModels, new Set(models.keys()), 'Missing XI35 parts')
   console.log('Components passed:', checks.join(', '))
 } finally {
   await browser?.close()

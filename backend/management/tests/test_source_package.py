@@ -26,6 +26,8 @@ def test_bundle_excludes_runtime_secrets_and_records_exact_sources(tmp_path):
         "backend/management/.venv/token": "secret",
         "backend/build/key.cpp": "secret",
         "Dockerfile": "obsolete",
+        "tools/unrelated-checkout/index.js": "not a project file",
+        "tools/mapping/private.stl": "not a published model",
         "scripts/run.sh": "#!/bin/bash\ntrue\n",
     }.items():
         path = source / name
@@ -39,7 +41,8 @@ def test_bundle_excludes_runtime_secrets_and_records_exact_sources(tmp_path):
         assert prefix + "frontend/src/App.vue" in names
         assert prefix + "config/ros1.env" in names
         assert prefix + "config/ros2.env" in names
-        for suffix in (".env", "config/local.env", "workspaces/private.cloudtrace", "Dockerfile", "backend/management/.venv/token"):
+        for suffix in (".env", "config/local.env", "workspaces/private.cloudtrace", "Dockerfile",
+                       "backend/management/.venv/token", "tools/unrelated-checkout/index.js", "tools/mapping/private.stl"):
             assert prefix + suffix not in names
         manifest = json.load(tar.extractfile(prefix + "MANIFEST.json"))
         for name, digest in manifest["files"].items():
@@ -70,6 +73,9 @@ def test_release_has_all_flight_audio_and_ros_test_interfaces():
                  "tools/benchmarks/CMakeLists.txt", "tools/benchmarks/fastdds-shm.xml"):
         assert Path(name) in paths
     assert Path("frontend/public/cloudtrace.svg") in paths
+    assert Path("CHANGELOG.md") in paths
+    for name in ("frame", "guards", "motor_fr", "prop_fl", "prop_fr"):
+        assert Path("frontend/public/models/xi35", name + ".stl") in paths
     assert Path("frontend/src/config/brand.js") in paths
     assert Path("readme/README.en.md") in paths
     audio = set(Path("frontend/public/flight-audio").joinpath(name) for name in (
