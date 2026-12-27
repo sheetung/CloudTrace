@@ -1,6 +1,9 @@
 import * as THREE from 'three'
 import { getThemeColor } from '../../utils/theme.js'
 
+const DEFAULT_CAMERA_POSITION = Object.freeze({ x: 0, y: -9, z: 6.5 })
+const DEFAULT_CAMERA_TARGET = Object.freeze({ x: 0, y: 0, z: 0.3 })
+
 export function createViewport(scene, containerRef, emit) {
   let camera = null
   let perspectiveCamera = null
@@ -137,8 +140,16 @@ export function createViewport(scene, containerRef, emit) {
     camera = perspectiveCamera
     // Default angled map view: keep world X axis horizontal on screen.
     camera.up.set(0, 0, 1)
-    camera.position.set(0, -14, 10)
-    camera.lookAt(0, 0, 0)
+    camera.position.set(
+      DEFAULT_CAMERA_POSITION.x,
+      DEFAULT_CAMERA_POSITION.y,
+      DEFAULT_CAMERA_POSITION.z
+    )
+    camera.lookAt(
+      DEFAULT_CAMERA_TARGET.x,
+      DEFAULT_CAMERA_TARGET.y,
+      DEFAULT_CAMERA_TARGET.z
+    )
 
     // 创建渲染器
     renderer = new THREE.WebGLRenderer({
@@ -296,10 +307,18 @@ export function createViewport(scene, containerRef, emit) {
       controls.enableDamping = damping
       // Reset to angled map view while keeping world X horizontal.
       camera.up.set(0, 0, 1)
-      camera.position.set(0, -14, 10)
+      camera.position.set(
+        DEFAULT_CAMERA_POSITION.x,
+        DEFAULT_CAMERA_POSITION.y,
+        DEFAULT_CAMERA_POSITION.z
+      )
       camera.zoom = 1
       camera.updateProjectionMatrix()
-      controls.target.set(0, 0, 0)
+      controls.target.set(
+        DEFAULT_CAMERA_TARGET.x,
+        DEFAULT_CAMERA_TARGET.y,
+        DEFAULT_CAMERA_TARGET.z
+      )
       camera.lookAt(controls.target)
       controls.update()
     }
@@ -394,7 +413,14 @@ export function createViewport(scene, containerRef, emit) {
       '-y': { dir: new THREE.Vector3(0, -1, 0), up: new THREE.Vector3(0, 0, 1) },
       '+z': { dir: new THREE.Vector3(0, 0, 1), up: new THREE.Vector3(0, 1, 0) },
       '-z': { dir: new THREE.Vector3(0, 0, -1), up: new THREE.Vector3(0, 1, 0) },
-      iso: { dir: new THREE.Vector3(0, -14, 10).normalize(), up: new THREE.Vector3(0, 0, 1) }
+      iso: {
+        dir: new THREE.Vector3(
+          DEFAULT_CAMERA_POSITION.x,
+          DEFAULT_CAMERA_POSITION.y,
+          DEFAULT_CAMERA_POSITION.z - DEFAULT_CAMERA_TARGET.z
+        ).normalize(),
+        up: new THREE.Vector3(0, 0, 1)
+      }
     }
     const spec = dirs[axis] || dirs.iso
     activateCamera('perspective')
@@ -416,7 +442,11 @@ export function createViewport(scene, containerRef, emit) {
   const setViewPreset = (preset, animate = false) => {
     if (!perspectiveCamera || !orthographicCamera) return
 
-    const target = new THREE.Vector3(0, 0, 0)
+    const target = new THREE.Vector3(
+      DEFAULT_CAMERA_TARGET.x,
+      DEFAULT_CAMERA_TARGET.y,
+      DEFAULT_CAMERA_TARGET.z
+    )
     let nextPos = null
     let nextUp = new THREE.Vector3(0, 0, 1)
 
@@ -444,7 +474,11 @@ export function createViewport(scene, containerRef, emit) {
       case 'iso':
         activateCamera('perspective')
         nextUp.set(0, 0, 1)
-        nextPos = new THREE.Vector3(0, -14, 10)
+        nextPos = new THREE.Vector3(
+          DEFAULT_CAMERA_POSITION.x,
+          DEFAULT_CAMERA_POSITION.y,
+          DEFAULT_CAMERA_POSITION.z
+        )
         break
 
       default:

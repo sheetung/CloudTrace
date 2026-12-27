@@ -124,62 +124,150 @@ export function createRobotLayer(
     try {
       robotModel = new THREE.Group()
 
-      const bodyMaterial = new THREE.MeshLambertMaterial({ color: 0x2e7d32 })
-      const armMaterial = new THREE.MeshLambertMaterial({ color: 0x455a64 })
-      const rotorMaterial = new THREE.MeshLambertMaterial({ color: 0x90a4ae, transparent: true, opacity: 0.75 })
-      const frontRotorMaterial = new THREE.MeshLambertMaterial({ color: 0xff0000, transparent: true, opacity: 0.75 })
-      const lidarMaterial = new THREE.MeshLambertMaterial({ color: 0x1e88e5 })
-      // Central UAV body, slightly flattened for a clear top-down silhouette.
-      const bodyGeometry = new THREE.BoxGeometry(0.55, 0.42, 0.16)
-      const body = new THREE.Mesh(bodyGeometry, bodyMaterial)
-      body.position.set(0, 0, 0.02)
-      robotModel.add(body)
+      // The visual language follows the XI35 reference model: a light shell,
+      // graphite frame, four guarded rotors, orange three-blade props, and a
+      // blue-violet lidar dome. It stays procedural so the browser loads one
+      // small model without shipping the full CAD mesh set.
+      const shellMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0xe9eef2,
+        roughness: 0.34,
+        metalness: 0.08,
+        clearcoat: 0.32,
+        clearcoatRoughness: 0.22
+      })
+      const shellEdgeMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0xc5ced6,
+        roughness: 0.42,
+        metalness: 0.12
+      })
+      const graphiteMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0x151b23,
+        roughness: 0.3,
+        metalness: 0.72
+      })
+      const guardMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0x202833,
+        roughness: 0.28,
+        metalness: 0.62
+      })
+      const motorMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0x3d4651,
+        roughness: 0.24,
+        metalness: 0.82
+      })
+      const propMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0xf56b1f,
+        roughness: 0.28,
+        metalness: 0.12,
+        side: THREE.DoubleSide
+      })
+      const lidarBaseMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0xbfc9d0,
+        roughness: 0.26,
+        metalness: 0.58
+      })
+      const lidarDomeMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0x4b5cff,
+        emissive: 0x241b70,
+        emissiveIntensity: 0.34,
+        roughness: 0.16,
+        metalness: 0.2,
+        clearcoat: 0.75,
+        clearcoatRoughness: 0.12
+      })
+      const statusMaterial = new THREE.MeshBasicMaterial({ color: 0xffc400 })
 
-      // X frame: two diagonal arms for a quadrotor top-down silhouette.
-      const armGeometry = new THREE.BoxGeometry(1.65, 0.08, 0.06)
-      const armA = new THREE.Mesh(armGeometry, armMaterial)
-      const armB = new THREE.Mesh(armGeometry, armMaterial)
-      armA.position.set(0, 0, 0.02)
-      armB.position.set(0, 0, 0.02)
-      armA.rotation.z = Math.PI / 4
-      armB.rotation.z = -Math.PI / 4
-      robotModel.add(armA)
-      robotModel.add(armB)
+      const addMesh = (geometry, material, position = null, rotation = null) => {
+        const mesh = new THREE.Mesh(geometry, material)
+        if (position) mesh.position.copy(position)
+        if (rotation) mesh.rotation.set(rotation.x || 0, rotation.y || 0, rotation.z || 0)
+        mesh.castShadow = false
+        mesh.receiveShadow = false
+        robotModel.add(mesh)
+        return mesh
+      }
 
-      // Horizontal discs represent the combined motors and propellers.
-      const rotorGeometry = new THREE.CylinderGeometry(0.32, 0.32, 0.035, 40)
-      const rotorOffset = 0.58
+      const addBeam = (start, end, radius, material, radialSegments = 10) => {
+        const direction = new THREE.Vector3().subVectors(end, start)
+        const beam = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius, radius, direction.length(), radialSegments),
+          material
+        )
+        beam.position.copy(start).add(end).multiplyScalar(0.5)
+        beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize())
+        robotModel.add(beam)
+        return beam
+      }
+
+      // Rounded fuselage, tapered nose, rear equipment deck, and underside tray.
+      const body = addMesh(new THREE.SphereGeometry(1, 32, 20), shellMaterial)
+      body.scale.set(0.82, 0.48, 0.24)
+      body.position.set(0.02, 0, 0.2)
+      const nose = addMesh(new THREE.ConeGeometry(0.34, 0.72, 24), shellMaterial)
+      nose.rotation.z = Math.PI / 2
+      nose.position.set(-0.62, 0, 0.2)
+      nose.scale.set(1, 1, 0.82)
+      const rearDeck = addMesh(new THREE.BoxGeometry(0.48, 0.62, 0.16), shellEdgeMaterial)
+      rearDeck.position.set(0.5, 0, 0.18)
+      rearDeck.rotation.z = Math.PI / 2
+      addMesh(new THREE.BoxGeometry(0.86, 0.54, 0.08), graphiteMaterial, new THREE.Vector3(0.04, 0, 0.02))
+
+      // Carbon arms and the two slim landing rails under the body.
+      const rotorOffset = 0.59
       const rotorPositions = [
-        { x: rotorOffset, y: rotorOffset },
-        { x: rotorOffset, y: -rotorOffset },
-        { x: -rotorOffset, y: rotorOffset },
-        { x: -rotorOffset, y: -rotorOffset }
+        new THREE.Vector3(-rotorOffset, -rotorOffset, 0.08),
+        new THREE.Vector3(-rotorOffset, rotorOffset, 0.08),
+        new THREE.Vector3(rotorOffset, -rotorOffset, 0.08),
+        new THREE.Vector3(rotorOffset, rotorOffset, 0.08)
       ]
+      rotorPositions.forEach((rotorPosition) => {
+        addBeam(new THREE.Vector3(rotorPosition.x * 0.28, rotorPosition.y * 0.28, 0.12), rotorPosition, 0.045, graphiteMaterial, 8)
+        addBeam(new THREE.Vector3(rotorPosition.x * 0.18, rotorPosition.y * 0.18, -0.02), rotorPosition.clone().setZ(-0.02), 0.022, guardMaterial, 8)
+      })
+      addBeam(new THREE.Vector3(-0.53, -0.42, -0.08), new THREE.Vector3(0.48, -0.42, -0.08), 0.025, guardMaterial, 8)
+      addBeam(new THREE.Vector3(-0.53, 0.42, -0.08), new THREE.Vector3(0.48, 0.42, -0.08), 0.025, guardMaterial, 8)
 
-      rotorPositions.forEach(pos => {
-        const isFrontRotor = pos.x > 0
-        const material = isFrontRotor ? frontRotorMaterial : rotorMaterial
-        const rotor = new THREE.Mesh(rotorGeometry, material)
-        rotor.position.set(pos.x, pos.y, 0.04)
-        rotor.rotation.x = Math.PI / 2
-        robotModel.add(rotor)
+      // Four circular ducts, motors and three orange blades.
+      rotorPositions.forEach((position, index) => {
+        addMesh(new THREE.TorusGeometry(0.34, 0.038, 12, 40), guardMaterial, position)
+        addMesh(new THREE.CylinderGeometry(0.105, 0.105, 0.11, 20), motorMaterial,
+          new THREE.Vector3(position.x, position.y, position.z + 0.05), new THREE.Vector3(Math.PI / 2, 0, 0))
+        const propeller = new THREE.Group()
+        propeller.position.set(position.x, position.y, position.z + 0.12)
+        for (let bladeIndex = 0; bladeIndex < 3; bladeIndex += 1) {
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.045, 0.012), propMaterial)
+          const angle = (bladeIndex * Math.PI * 2) / 3 + (index % 2 ? Math.PI / 3 : 0)
+          blade.position.set(Math.cos(angle) * 0.105, Math.sin(angle) * 0.105, 0)
+          blade.rotation.z = angle
+          propeller.add(blade)
+        }
+        robotModel.add(propeller)
       })
 
-      // Small cylinder on top representing the LiDAR.
-      const lidarGeometry = new THREE.CylinderGeometry(0.12, 0.12, 0.12, 32)
-      const lidar = new THREE.Mesh(lidarGeometry, lidarMaterial)
-      lidar.position.set(0, 0, 0.14)
-      lidar.rotation.x = Math.PI / 2
-      robotModel.add(lidar)
+      // Reference-inspired sensor stack and two yellow status panels.
+      addMesh(new THREE.CylinderGeometry(0.19, 0.19, 0.07, 32), lidarBaseMaterial, new THREE.Vector3(-0.2, 0, 0.47), new THREE.Vector3(Math.PI / 2, 0, 0))
+      addMesh(new THREE.SphereGeometry(0.18, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), lidarDomeMaterial,
+        new THREE.Vector3(-0.2, 0, 0.5), new THREE.Vector3(Math.PI / 2, 0, 0))
+      addMesh(new THREE.BoxGeometry(0.17, 0.18, 0.012), statusMaterial, new THREE.Vector3(0.42, -0.16, 0.29))
+      addMesh(new THREE.BoxGeometry(0.17, 0.18, 0.012), statusMaterial, new THREE.Vector3(0.42, 0.16, 0.29))
 
-      const robotAxes = new THREE.AxesHelper(0.45)
-      robotAxes.position.set(0, 0, 0.16)
-      robotModel.add(robotAxes)
+      // Cooling ribs on both sides make the white shell readable from oblique views.
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 5; i += 1) {
+          const rib = addMesh(new THREE.BoxGeometry(0.035, 0.2, 0.025), graphiteMaterial,
+            new THREE.Vector3(-0.25 + i * 0.1, side * 0.46, 0.2))
+          rib.rotation.z = side * 0.12
+        }
+      }
 
       robotModel.position.set(0, 0, 0)
-      robotModel.scale.set(0.5, 0.5, 0.5)
+      // The procedural model is intentionally compact so it can sit beside map data.
+      // Keep a single overall scale here so the default scene view presents the UAV
+      // clearly without changing its ROS pose or any layer geometry.
+      robotModel.scale.setScalar(0.8)
       robotModel.userData = {
         type: 'uav',
+        visualModel: 'xi35-inspired',
         lastUpdate: Date.now()
       }
       robotModel.visible = positionSettings.showRobotModel === true
