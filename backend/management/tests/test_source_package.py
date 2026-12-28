@@ -95,6 +95,8 @@ def test_windows_source_archive_has_runnable_linux_scripts(tmp_path):
     (root / "config").mkdir()
     (root / "config/ros2.env").write_bytes(b"ROS_DOMAIN_ID=0\r\n")
     archive = module.package(root, tmp_path / "out", "1.0.0")
+    checksum = archive.with_suffix(".gz.sha256").read_bytes()
+    assert checksum == f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n".encode("ascii")
     with tarfile.open(archive) as tar:
         prefix = "cloudtrace-1.0.0-source/"
         assert tar.extractfile(prefix + "start.sh").read() == b"#!/bin/bash\ntrue\n"

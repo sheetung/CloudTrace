@@ -85,7 +85,8 @@ def package(root, output, version):
                 manifest["files"][relative.as_posix()] = hashlib.sha256(data).hexdigest()
                 add(relative.as_posix(), data, 0o755 if script or path.stat().st_mode & 0o111 else 0o644)
             add("MANIFEST.json", (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode())
-        checksums.write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
+        # GNU sha256sum treats a CR from a Windows text file as part of the filename.
+        checksums.write_bytes(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n".encode("ascii"))
     except BaseException:
         archive.unlink(missing_ok=True)
         raise

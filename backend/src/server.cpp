@@ -34,6 +34,7 @@ struct Subscription {
   std::string reliability;
   std::string durability;
   bool incremental;
+  bool encoded;
 };
 
 bool topic_allowed(const std::string& topic, bool publishing = false) {
@@ -274,18 +275,25 @@ class Session : public std::enable_shared_from_this<Session> {
           if (!delivery.isBool() || (delivery.asBool() && type != "sensor_msgs/msg/PointCloud2"))
             throw std::invalid_argument("incremental is a boolean option for PointCloud2 only");
           const bool incremental = delivery.asBool();
+          const auto codec = params.get("pointcloud_codec", "");
+          if (!codec.isString() || (!codec.asString().empty() &&
+              (type != "sensor_msgs/msg/PointCloud2" || codec.asString() != cloud_codec())))
+            throw std::invalid_argument("Unsupported point cloud codec");
+          const bool encoded = !codec.asString().empty();
           auto found = subscriptions_.find(topic);
           if (found != subscriptions_.end()) {
             if (found->second.type != type || found->second.reliability != reliability || found->second.durability != durability ||
-                found->second.incremental != incremental)
-              throw std::invalid_argument("Unsubscribe before changing type, QoS or delivery mode");
+                found->second.incremental != incremental || found->second.encoded != encoded)
+              throw std::invalid_argument("Unsubscribe before changing type, QoS, codec or delivery mode");
           } else {
             if (subscriptions_.size() >= 32) throw std::invalid_argument("Subscription limit reached");
             auto active = std::make_shared<std::atomic_bool>(true);
             const std::weak_ptr<Session> weak = shared_from_this();
-            auto handle = adapter_->subscribe(topic, type, reliability, durability, [weak, active, topic, incremental](FramePtr frame) {
+            auto handle = adapter_->subscribe(topic, type, reliability, durability, [weak, active, topic, incremental, encoded](FramePtr frame) {
               auto self = weak.lock();
-              if (!self || !self->outbox_.data(topic, std::move(frame), active, incremental)) return;
+              if (!self || !active->load()) return;
+              if (encoded) frame = encoded_cloud(frame);
+              if (!self->outbox_.data(topic, std::move(frame), active, incremental)) return;
               // Only one notification may wait in Asio; payloads stay in the bounded outbox.
               if (self->wake_pending_.exchange(true)) return;
               net::post(self->socket_.get_executor(), [self] {
@@ -293,7 +301,7 @@ class Session : public std::enable_shared_from_this<Session> {
                 self->write();
               });
             }, incremental);
-            subscriptions_.emplace(topic, Subscription{active, std::move(handle), type, reliability, durability, incremental});
+            subscriptions_.emplace(topic, Subscription{active, std::move(handle), type, reliability, durability, incremental, encoded});
           }
         }
         result["topic"] = topic;

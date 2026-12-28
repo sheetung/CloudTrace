@@ -5,7 +5,7 @@
 ## 服务能力
 
 - ROS 1 / ROS 2 分别构建，健康检查、能力发现、话题发现、订阅与退订。
-- `sensor_msgs/msg/PointCloud2`：复用 RVPC 二进制封装，保留字段、原始字节、行填充、帧名和时间戳。
+- `sensor_msgs/msg/PointCloud2`：RVPC 二进制封装。未协商编码时保留原始记录和行填充；浏览器可协商按字段无损的紧凑传输。
 - `nav_msgs/msg/Odometry`：JSON，包含 pose、twist、协方差。
 - 请求 ID、成功/失败确认、心跳、客户端订阅隔离；断线后由前端恢复订阅。
 - 控制响应与数据使用独立有界队列。普通数据按话题保留最新帧，增量点云有单独的突发队列；退订清除待发送数据。
@@ -97,6 +97,12 @@ WebSocket `/ws/v2/ros` 首条应用消息是 `{"version":2,"event":"hello","capa
 方法：`ping`、`capabilities`、`topics.list`、`topics.subscribe`、`topics.unsubscribe`、`topics.advertise`、`topics.publish`、`topics.unadvertise`、`session.stats`、`streams.stats`。退订 params 仅需 topic。失败返回同一 id、`ok:false` 和 `error.code/message`。
 
 Odometry 数据为 `{"version":2,"event":"topic.message","topic":"/odom","type":"nav_msgs/msg/Odometry","msg":{...}}`。PointCloud2 为 RVPC 二进制帧，元数据携带 `version:2`，兼容现有前端解码器。
+
+点云传输由 `hello.capabilities.pointcloud_codec` 协商。客户端在 `topics.subscribe` 的 `params.pointcloud_codec` 原样传回该值；不传仍使用原始 RVPC。编译时检测到 `liblz4-dev` 则提供 `shuffle-lz4-v1`，否则提供 `compact-v1`。安装库后需重新运行 CMake 配置。仅适用于 PointCloud2，变更编码前先退订。
+
+- 紧凑模式仅移除未引用的整组填充和行尾填充，按新 `fields[].offset`、`point_step`、`row_step` 读取。保留字段值和位模式、大小端、点的顺序、行列数、时间戳及坐标系。填充本身不属于无损承诺。
+- `msg.codec` 缺省时为普通二进制数据。值为 `shuffle-lz4-v1` 时，先将一个独立 LZ4 block 解码成 `height * row_step` 字节，再执行 `data[i * point_step + c] = planes[c * width * height + i]`。无帧间依赖。小帧、压缩收益不足或复杂布局会自动使用未压缩的数据。
+- 浏览器按需另开一个同地址的点云通道，所有点云共享；无额外连接名额时回退到主连接。只订阅其他类型时不占用第二个名额。对比实际流量请用 `session.stats` 中的 `sent`；`streams.stats` 是共享订阅在客户端编码之前的统计。
 
 订阅类型统一采用 `package/msg/Type`。ROS2 的 `reliability` 可选 `best_effort` / `reliable`，`durability` 可选 `volatile` / `transient_local`，两者默认均为 `auto`。建立订阅时，若已发现的发布者全部持久，则自动选择持久订阅。普通非持久采样使用 best_effort / volatile。
 

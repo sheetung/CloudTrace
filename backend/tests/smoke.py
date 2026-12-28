@@ -29,27 +29,27 @@ async def request(socket, method, **params):
             return response
 
 
-def decode(frame):
+def decode(frame, packed=False):
     assert frame[:4] == b"RVPC" and frame[4] == 1
     length = struct.unpack_from("<I", frame, 8)[0]
     metadata = json.loads(frame[12:12 + length])
     offset = (12 + length + 3) & ~3
     assert metadata["version"] == 2
     assert metadata["msg"]["point_step"] == 16
-    assert metadata["msg"]["row_step"] == 40
+    assert metadata["msg"]["row_step"] == (32 if packed else 40)
     header = metadata["msg"]["header"]
     assert header["frame_id"] == "map" and header["stamp"] == {"sec": 777, "nanosec": 1234}
     assert "seq" not in header or isinstance(header["seq"], int)
     assert [f["name"] for f in metadata["msg"]["fields"]] == ["x", "y", "z", "intensity"]
-    assert frame[offset:] == struct.pack("<8f", 1, 2, 3, 42, 4, 5, 6, 84) + b"\xa5" * 8
+    assert frame[offset:] == struct.pack("<8f", 1, 2, 3, 42, 4, 5, 6, 84) + (b"" if packed else b"\xa5" * 8)
     return metadata
 
 
-async def wait_cloud(socket):
+async def wait_cloud(socket, packed=False):
     while True:
         message = await receive(socket)
         if isinstance(message, bytes):
-            return decode(message)
+            return decode(message, packed)
 
 
 async def check_capacity(url, endpoint):
@@ -119,11 +119,15 @@ async def run(url, middleware, denied_topic=None):
         assert (await request(first, "topics.subscribe", topic="/tf", type="invalid"))["error"]["code"] == "unsupported_type"
         # Separate clients retain independent subscription ownership.
         async with websockets.connect(url, proxy=None) as second:
-            await receive(second)
-            assert (await request(second, "topics.subscribe", topic="/v2_test/points", type="sensor_msgs/msg/PointCloud2"))["ok"]
-            await wait_cloud(second)
+            codec = json.loads(await receive(second))["capabilities"]["pointcloud_codec"]
+            params = dict(topic="/v2_test/points", type="sensor_msgs/msg/PointCloud2")
+            assert not (await request(second, "topics.subscribe", **params, pointcloud_codec="unknown"))["ok"]
+            assert (await request(second, "topics.subscribe", **params, pointcloud_codec=codec))["ok"]
+            assert not (await request(second, "topics.subscribe", **params))["ok"]
+            await wait_cloud(second, packed=True)
+            await wait_cloud(first)
             assert (await request(first, "topics.unsubscribe", topic="/v2_test/points"))["ok"]
-            await wait_cloud(second)
+            await wait_cloud(second, packed=True)
             assert (await request(first, "session.stats"))["result"]["subscriptions"] == 1
             # A cancelled stream cannot reappear after its acknowledgement.
             for _ in range(5):

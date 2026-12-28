@@ -6,6 +6,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { debugLog } from '../utils/debug.js'
 import { backendSocketUrl, createRosTransport } from '../services/rosTransport.js'
+import { createCloudChannel, supportsCloudChannel } from '../services/cloudChannel.js'
 import { appApi } from '../services/api.js'
 import { systemMessage } from './useSystemMessage.js'
 
@@ -36,6 +37,9 @@ export const useConnectionStore = defineStore('connection', () => {
   const messageHandlers = ref(new Map())
   const subscriptionRequests = new Map()
   const confirmedSubscriptions = new Map()
+  const cloudTopics = new Set()
+  let cloudChannel = null
+  let cloudFallback = false
   const publishingTopics = ref(new Map())
   
   // API调用的Promise管理
@@ -81,6 +85,7 @@ export const useConnectionStore = defineStore('connection', () => {
   const endSocket = (socket, generation, reason) => {
     if (generation !== socketGeneration) return
     socketGeneration++
+    closeCloudChannel()
     clearHandshakeTimer()
     socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null
     try { socket.close(1000, 'Connection ended') } catch { /* already closed */ }
@@ -165,6 +170,7 @@ export const useConnectionStore = defineStore('connection', () => {
     clearHandshakeTimer()
     intentionalDisconnect = true
     socketGeneration++
+    closeCloudChannel()
     if (reconnectTimer) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null
@@ -429,6 +435,31 @@ export const useConnectionStore = defineStore('connection', () => {
     transport.reset()
   }
   
+  function closeCloudChannel() {
+    cloudChannel?.close()
+    cloudChannel = null
+    cloudTopics.clear()
+    cloudFallback = false
+  }
+
+  function fallbackToMain() {
+    // A proxy or a full server can reject the second connection. Do not
+    // disconnect the main session, disturb non-cloud handlers or retry commands.
+    const topics = [...cloudTopics]
+    closeCloudChannel()
+    cloudFallback = true
+    for (const topic of topics) {
+      subscriptionRequests.delete(topic)
+      confirmedSubscriptions.delete(topic)
+      subscribedTopics.value.delete(topic)
+      requestSubscription(topic)
+    }
+  }
+
+  function releaseCloudTopic(topic) {
+    if (cloudTopics.delete(topic) && !cloudTopics.size) closeCloudChannel()
+  }
+
   // Serialize reconciliation per topic, including unsubscribe/resubscribe races.
   const requestSubscription = async topic => {
     if (!isConnected.value || subscriptionRequests.has(topic)) return
@@ -436,30 +467,43 @@ export const useConnectionStore = defineStore('connection', () => {
     const generation = socketGeneration
     subscriptionRequests.set(topic, token)
     try {
-      while (generation === socketGeneration && isConnected.value) {
+      while (generation === socketGeneration && subscriptionRequests.get(topic) === token && isConnected.value) {
         const desired = desiredSubscriptions.value.get(topic)
         const confirmed = confirmedSubscriptions.get(topic)
         if (desired === confirmed) break
         if (confirmed) {
-          await sendApiRequest('unsubscribe', { topic })
-          if (generation !== socketGeneration) return
+          const request = cloudTopics.has(topic) ? cloudChannel.request : sendApiRequest
+          await request('unsubscribe', { topic })
+          if (subscriptionRequests.get(topic) !== token) return
           confirmedSubscriptions.delete(topic)
           subscribedTopics.value.delete(topic)
+          if (!desiredSubscriptions.value.get(topic)?.messageType.endsWith('/PointCloud2')) releaseCloudTopic(topic)
         } else if (desired) {
           // Cached snapshots can be delivered before the subscribe response.
           token.subscribing = desired
-          const result = await sendApiRequest('subscribe', {
+          const codec = capabilities.value?.pointcloud_codec
+          const optimized = desired.messageType.endsWith('/PointCloud2') && supportsCloudChannel(codec)
+          if (optimized && !cloudFallback) {
+            cloudChannel ??= createCloudChannel(wsUrl.value, (name, msg) => {
+              if (cloudTopics.has(name)) handleTopicMessage(name, msg)
+            }, fallbackToMain)
+            cloudTopics.add(topic)
+          }
+          const request = cloudTopics.has(topic) ? cloudChannel.request : sendApiRequest
+          const result = await request('subscribe', {
             topic, type: desired.messageType, ...desired.options,
+            ...(optimized && cloudFallback ? { pointcloud_codec: codec } : {}),
             ...(desired.incremental ? { incremental: true } : {})
           })
-          if (generation !== socketGeneration) return
+          if (subscriptionRequests.get(topic) !== token) return
           if (!result?.success) throw new Error(`订阅 ${topic} 未被后端确认`)
           confirmedSubscriptions.set(topic, desired)
           subscribedTopics.value.add(topic)
         }
       }
     } catch (error) {
-      if (generation === socketGeneration && isConnected.value) {
+      if (generation === socketGeneration && isConnected.value && subscriptionRequests.get(topic) === token) {
+        if (!confirmedSubscriptions.has(topic)) releaseCloudTopic(topic)
         systemMessage.error(`订阅 ${topic} 失败: ${error.message}`)
       }
     } finally {

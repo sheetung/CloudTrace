@@ -1,3 +1,5 @@
+import { decodeCloudPayload } from './cloudCodec.js'
+
 export const POINTCLOUD_BINARY_TRANSPORT = 'pointcloud-binary-v1'
 
 const MAGIC = [0x52, 0x56, 0x50, 0x43] // RVPC
@@ -50,11 +52,13 @@ export const decodePointCloudBinaryFrame = value => {
     throw new Error('点云二进制帧元数据无效')
   }
 
-  message.msg.data = new Uint8Array(
+  const payload = new Uint8Array(
     buffer,
     byteOffset + payloadOffset,
     byteLength - payloadOffset
   )
+  message.msg.data = decodeCloudPayload(message.msg, payload)
+  delete message.msg.codec
   message.msg.data_encoding = POINTCLOUD_BINARY_TRANSPORT
   return message
 }

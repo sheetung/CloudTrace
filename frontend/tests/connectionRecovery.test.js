@@ -18,11 +18,11 @@ const harness = async run => {
     send(text) { this.sent.push(JSON.parse(text)) }
     close() { this.closed = true; this.readyState = 3 }
     receive(value) { this.onmessage?.({ data: JSON.stringify(value) }) }
-    ready() {
+    ready(codec) {
       this.readyState = 1
       this.receive({ version: 2, event: 'hello', capabilities: { protocol_version: 2, read_only: false,
-        publish_types: ['geometry_msgs/msg/PoseStamped'] } })
-      this.reply(this.last('ping'), { pong: true })
+        pointcloud_codec: codec, publish_types: ['geometry_msgs/msg/PoseStamped'] } })
+      if (this.last('ping')) this.reply(this.last('ping'), { pong: true })
     }
     last(method) { return this.sent.filter(item => item.method === method).at(-1) }
     reply(request, result = {}) { this.receive({ version: 2, id: request.id, ok: true, result }) }
@@ -66,6 +66,117 @@ test('panels share in-flight discovery but refresh and reconnect start new looku
   second.reply(second.last('topics.list'), { topics: [{ name: '/new' }] })
   assert.deepEqual(await next, [{ name: '/new' }])
   assert.deepEqual(await joined, await next)
+}))
+
+test('cloud subscriptions share a lazy channel, release it on last ACK and never carry commands', () => harness(async ({ store, sockets }) => {
+  const codec = 'shuffle-lz4-v1'
+  const type = 'sensor_msgs/msg/PointCloud2'
+  const seen = []
+  const listener = msg => seen.push(msg.n)
+  await store.connect()
+  const [main] = sockets
+  main.ready(codec)
+  store.subscribeTopic('/pose', 'nav_msgs/msg/Odometry', listener)
+  main.reply(main.last('topics.subscribe'))
+  await flush()
+  assert.equal(sockets.length, 1)
+  store.subscribeTopic('/points', type, listener, { incremental: true })
+  store.subscribeTopic('/map', type, listener)
+  assert.equal(sockets.length, 2)
+  const lane = sockets[1]
+  lane.ready(codec)
+  await flush()
+  assert.equal(lane.sent.length, 2)
+  for (const req of lane.sent) {
+    assert.equal(req.params.pointcloud_codec, codec)
+    assert.equal(!!req.params.incremental, req.params.topic === '/points')
+    lane.reply(req)
+  }
+  await flush()
+  const publish = (topic, n) => lane.receive({ version: 2, event: 'topic.message', topic, msg: { n } })
+  publish('/points', 1)
+  publish('/pose', 2)
+  assert.deepEqual(seen, [1])
+  store.unsubscribeTopic('/map', listener)
+  await flush()
+  lane.reply(lane.last('topics.unsubscribe'))
+  await flush()
+  assert.equal(lane.closed, false)
+  store.unsubscribeTopic('/points', listener)
+  await flush()
+  lane.reply(lane.last('topics.unsubscribe'))
+  await flush()
+  assert.equal(lane.closed, true)
+  assert.equal(main.closed, false)
+  assert.deepEqual(store.subscribedTopics, ['/pose'])
+}))
+
+test('cloud channel loss falls back only cloud handlers and ignores late ACKs and messages', () => harness(async ({ store, sockets }) => {
+  const codec = 'compact-v1'
+  await store.connect()
+  const [main] = sockets
+  main.ready(codec)
+  const seen = []
+  const listener = msg => seen.push(msg.n)
+  store.subscribeTopic('/pc', 'sensor_msgs/msg/PointCloud2', listener, { incremental: true })
+  const lane = sockets[1]
+  lane.ready(codec)
+  await flush()
+  const late = lane.onmessage
+  const first = lane.last('topics.subscribe')
+  lane.onclose({ code: 1006 })
+  await flush()
+  assert.ok(store.isConnected)
+  const req = main.last('topics.subscribe')
+  assert.equal(req.params.incremental, true)
+  assert.equal(req.params.pointcloud_codec, codec)
+  main.reply(req)
+  await flush()
+  late({ data: JSON.stringify({ version: 2, id: first.id, ok: true }) })
+  const msg = { version: 2, event: 'topic.message', topic: '/pc', msg: { n: 5 } }
+  late({ data: JSON.stringify(msg) })
+  main.receive(msg)
+  assert.deepEqual(seen, [5])
+  assert.equal(sockets.length, 2)
+  assert.equal(main.sent.filter(x => x.method === 'topics.subscribe').length, 1)
+  assert.deepEqual(store.subscribedTopics, ['/pc'])
+}))
+
+test('a stalled secondary handshake cannot stall odometry or replay a cancelled display', () => harness(async ({ store, sockets, timer }) => {
+  await store.connect()
+  const [main] = sockets
+  const codec = 'shuffle-lz4-v1'
+  main.ready(codec)
+  const seen = []
+  const collect = msg => seen.push(msg.n)
+  store.subscribeTopic('/pc', 'sensor_msgs/msg/PointCloud2', collect)
+  store.subscribeTopic('/gone', 'sensor_msgs/msg/PointCloud2', collect)
+  store.unsubscribeTopic('/gone', collect)
+  store.subscribeTopic('/odom', 'nav_msgs/msg/Odometry', collect)
+  const command = main.last('topics.subscribe')
+  assert.equal(command.params.topic, '/odom')
+  assert.equal(command.params.pointcloud_codec, undefined)
+  main.reply(command)
+  await flush()
+  main.receive({ version: 2, event: 'topic.message', topic: '/odom', msg: { n: 7 } })
+  assert.deepEqual(seen, [7])
+  timer(5000)
+  await flush()
+  assert.equal(sockets[1].closed, true)
+  assert.deepEqual(main.sent.filter(m => m.method === 'topics.subscribe').map(m => m.params.topic), ['/odom', '/pc'])
+  const request = main.last('topics.subscribe')
+  assert.equal(request.params.pointcloud_codec, codec)
+  main.reply(request)
+  await flush()
+  assert.deepEqual(store.subscribedTopics, ['/odom', '/pc'])
+  await store.reconnect()
+  sockets[2].ready(codec)
+  sockets[3].ready(codec)
+  await flush()
+  assert.equal(sockets[3].last('topics.subscribe').params.topic, '/pc')
+  assert.equal(sockets[2].last('topics.subscribe').params.topic, '/odom')
+  store.disconnect()
+  assert.ok(sockets.every(socket => socket.closed))
 }))
 
 test('a display registered before hello survives reconnect; removed displays do not replay', () => harness(async ({ store, sockets }) => {

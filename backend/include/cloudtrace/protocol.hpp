@@ -14,6 +14,7 @@ constexpr std::size_t max_frame_bytes = 16 * 1024 * 1024;
 constexpr std::size_t max_request_bytes = 64 * 1024;
 // Absorb ~100 ms of 10 Hz deltas at 32x playback without preallocating frames.
 constexpr unsigned cloud_burst_depth = 32;
+struct CloudEncoding;
 struct Frame {
   bool binary = false;
   std::string bytes;
@@ -21,12 +22,15 @@ struct Frame {
   double conversion_ms = 0;
   bool conversion_error = false;
   bool throttled = false;
+  std::shared_ptr<CloudEncoding> cloud;
 };
 using FramePtr = std::shared_ptr<const Frame>;
 std::string json(const Json::Value& value);
 Json::Value parse(const std::string& text);
 FramePtr text_frame(const Json::Value& value);
 FramePtr pointcloud_frame(Json::Value metadata, const std::vector<uint8_t>& data);
+const char* cloud_codec();
+FramePtr encoded_cloud(const FramePtr& source);
 bool publishing_enabled();
 Json::Value capabilities(const std::string& middleware);
 bool supported_type(const std::string& type);

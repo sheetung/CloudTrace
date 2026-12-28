@@ -43,6 +43,7 @@ export function createPointCloudLayer(
   frames, rosSubscriptions
 ) {
   const pendingPointClouds = new Map()
+  const historyNotices = new Map()
   const pointCloudDecodesInFlight = new Map()
   let pointCloudFrameRequest = null
   let pointCloudWorker = null
@@ -60,7 +61,7 @@ export function createPointCloudLayer(
   })
 
   const schedulePointCloudFlush = () => {
-    if (pointCloudFrameRequest === null && pendingPointClouds.size > 0) {
+    if (pointCloudFrameRequest === null && (pendingPointClouds.size || historyNotices.size)) {
       pointCloudFrameRequest = requestAnimationFrame(flushPointCloudUpdates)
     }
   }
@@ -119,6 +120,8 @@ export function createPointCloudLayer(
 
   const flushPointCloudUpdates = () => {
     pointCloudFrameRequest = null
+    historyNotices.forEach((notice, topic) => setDisplayStatus(topic, '', notice))
+    historyNotices.clear()
     if (!pendingPointClouds.size) return
     const worker = ensurePointCloudWorker()
     pendingPointClouds.forEach((message, topic) => {
@@ -160,6 +163,7 @@ export function createPointCloudLayer(
   }
 
   const cancelPending = topic => {
+    historyNotices.delete(topic)
     pendingPointClouds.delete(topic)
     pointCloudDecodesInFlight.delete(topic)
   }
@@ -208,9 +212,18 @@ export function createPointCloudLayer(
       const notice = history.missingFrames ? `点云序号缺失 ${history.missingFrames} 帧`
         : history.overwritten ? '已达上限，滚动保留最近的点'
           : history.drawRange.count ? '' : '等待新增点'
-      setDisplayStatus(topic, '', notice)
+      // Append every delta in order. Range sampling and Vue notifications
+      // only need the last state before a paint, even during burst replay.
+      if (history.frames > 1) {
+        historyNotices.set(topic, notice)
+        schedulePointCloudFlush()
+      } else {
+        historyNotices.delete(topic)
+        setDisplayStatus(topic, '', notice)
+      }
     } catch (error) {
       // A bad delta must not erase a valid map.
+      historyNotices.delete(topic)
       setDisplayStatus(topic, error.message || '增量点云解码失败')
     }
   }
@@ -368,6 +381,7 @@ export function createPointCloudLayer(
     if (pointCloudFrameRequest !== null) cancelAnimationFrame(pointCloudFrameRequest)
     pointCloudFrameRequest = null
     pointCloudDecodesInFlight.clear()
+    historyNotices.clear()
     pendingPointClouds.clear()
   }
 

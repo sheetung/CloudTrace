@@ -25,24 +25,9 @@ Json::Value parse(const std::string& text) {
   return result;
 }
 FramePtr text_frame(const Json::Value& value) {
-  return std::make_shared<Frame>(Frame{false, json(value), {}});
-}
-FramePtr pointcloud_frame(Json::Value metadata, const std::vector<uint8_t>& data) {
-  metadata["op"] = "publish"; // Existing RVPC decoder contract, not a rosbridge dependency.
-  metadata["version"] = 2;
-  metadata["msg"]["data_encoding"] = "pointcloud-binary-v1";
-  metadata["msg"].removeMember("data");
-  const auto header = json(metadata);
-  const std::size_t offset = (12 + header.size() + 3) & ~std::size_t(3);
-  if (offset + data.size() > max_frame_bytes) throw std::length_error("PointCloud2 exceeds frame limit");
-  std::string wire(offset, '\0');
-  wire.reserve(offset + data.size());
-  wire.replace(0, 4, "RVPC");
-  wire[4] = 1;
-  for (unsigned i = 0; i < 4; ++i) wire[8 + i] = static_cast<char>((header.size() >> (8 * i)) & 0xff);
-  wire.replace(12, header.size(), header);
-  if (!data.empty()) wire.append(reinterpret_cast<const char*>(data.data()), data.size());
-  return std::make_shared<Frame>(Frame{true, std::move(wire), {}});
+  auto frame = std::make_shared<Frame>();
+  frame->bytes = json(value);
+  return frame;
 }
 bool supported_type(const std::string& type) {
   for (const auto* item : {"sensor_msgs/msg/PointCloud2", "nav_msgs/msg/Odometry", "tf2_msgs/msg/TFMessage",
@@ -65,6 +50,7 @@ Json::Value capabilities(const std::string& middleware) {
   value["shared_subscriptions"] = true;
   value["max_shared_streams"] = 64;
   value["pointcloud_processing_config"] = "environment";
+  value["pointcloud_codec"] = cloud_codec();
   value["topic_error_events"] = true;
   value["read_only"] = !publishing;
   value["max_frame_bytes"] = Json::UInt64(max_frame_bytes);

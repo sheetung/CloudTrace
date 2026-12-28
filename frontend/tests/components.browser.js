@@ -267,9 +267,11 @@ async function workbench() {
   try {
     await until(() => vm.scene3dRef?.getCameraState(), 'WebGL scene')
     const status = new Map()
+    let cloudUpdates = 0
     const panel = vm.topicConfigRef
     const original = panel.setDisplayStatus
     panel.setDisplayStatus = (name, error, notice, count, colors) => {
+      if (name === topic) cloudUpdates++
       status.set(name, { error, count })
       original(name, error, notice, count, colors)
     }
@@ -283,9 +285,14 @@ async function workbench() {
     const stream = handlers.get(topic)
     check(stream.options.incremental, 'Missing incremental subscription')
     stream.callback(cloud())
+    const beforeBurst = cloudUpdates
+    for (let i = 0; i < 32; i++) stream.callback(cloud())
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    check(status.get(topic)?.count === 66, 'Incremental frames were dropped')
+    check(cloudUpdates === beforeBurst + 1, 'Incremental color/status updates were not batched')
     stream.callback(cloud())
-    check(status.get(topic)?.count === 4, 'Incremental frames were dropped')
     vm.onFixedFrameChange('world')
+    await new Promise(resolve => requestAnimationFrame(resolve))
     check(status.get(topic)?.count === 0, 'Stale points after frame change')
     vm.onFixedFrameChange('map')
     vm.onDisplayTopicChange({ action: 'update', display: { ...display, config: { accumulate: false } } })
